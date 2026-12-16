@@ -48,22 +48,6 @@ foreach(doc LICENSE THIRD_PARTY_NOTICES.md README.md)
     )
 endforeach()
 
-if(
-    CMAKE_EXPORT_COMPILE_COMMANDS
-    AND CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR
-)
-    file(RELATIVE_PATH COMPILE_COMMANDS_REL
-        "${CMAKE_SOURCE_DIR}"
-        "${CMAKE_BINARY_DIR}/compile_commands.json"
-    )
-
-    file(CREATE_LINK
-        "${COMPILE_COMMANDS_REL}"
-        "${CMAKE_SOURCE_DIR}/compile_commands.json"
-        SYMBOLIC
-    )
-endif()
-
 # LIBRARIES ====================
 
 # EXTERNAL: stb_image

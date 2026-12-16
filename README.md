@@ -34,8 +34,7 @@ build/
       parseq_onnx/           <- copied from <repo>/data at configure time
 ```
 
-Public headers are staged automatically and re-synced whenever a header in `src/` changes. `compile_commands.json` is symlinked into the repository root.
-
+Public headers are staged automatically and re-synced whenever a header in `src/` changes. 
 `libparseq.so` is built with `$ORIGIN` in its runpath and `DT_NEEDED: libonnxruntime.so.1`, so ONNX Runtime is found next to `libparseq.so` at runtime. The ONNX Runtime shared libraries (and their symlink chain) are staged into `build/dist/lib` alongside it.
 
 ## Linking into your program
