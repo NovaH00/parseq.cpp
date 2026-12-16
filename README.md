@@ -28,7 +28,7 @@ build/
       parseq.hpp
       image/image.hpp
     lib/
-      libparseq.so -> libparseq.so.0 -> libparseq.so.0.0.1
+      libparseq.so -> libparseq.so.1 -> libparseq.so.1.0.0
       libonnxruntime.so -> libonnxruntime.so.1 -> libonnxruntime.so.1.32.0
       libonnxruntime.so.1.32.0
       libonnxruntime_providers_shared.so
