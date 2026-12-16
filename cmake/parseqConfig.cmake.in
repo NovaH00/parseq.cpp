@@ -1,0 +1,11 @@
+@PACKAGE_INIT@
+
+if(NOT TARGET parseq::parseq)
+    add_library(parseq::parseq SHARED IMPORTED)
+    set_target_properties(parseq::parseq PROPERTIES
+        IMPORTED_LOCATION "${PACKAGE_PREFIX_DIR}/lib/libparseq.so"
+        INTERFACE_INCLUDE_DIRECTORIES "${PACKAGE_PREFIX_DIR}/include"
+    )
+endif()
+
+check_required_components(parseq)

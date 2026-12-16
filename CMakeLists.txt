@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(parseq.cpp
-    VERSION 1.0.1
+    VERSION 1.0.2
     LANGUAGES CXX
 )
 
@@ -47,6 +47,24 @@ foreach(doc LICENSE THIRD_PARTY_NOTICES.md README.md)
         COPYONLY
     )
 endforeach()
+
+# CMake package config so consumers can use find_package(parseq)
+include(CMakePackageConfigHelpers)
+
+set(PARSEQ_CMAKE_PACKAGE_DIR "${PARSEQ_DIST_DIR}/lib/cmake/parseq")
+file(MAKE_DIRECTORY "${PARSEQ_CMAKE_PACKAGE_DIR}")
+
+configure_package_config_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/parseqConfig.cmake.in"
+    "${PARSEQ_CMAKE_PACKAGE_DIR}/parseqConfig.cmake"
+    INSTALL_DESTINATION lib/cmake/parseq
+)
+
+write_basic_package_version_file(
+    "${PARSEQ_CMAKE_PACKAGE_DIR}/parseqConfigVersion.cmake"
+    VERSION ${PROJECT_VERSION}
+    COMPATIBILITY SameMajorVersion
+)
 
 # LIBRARIES ====================
 

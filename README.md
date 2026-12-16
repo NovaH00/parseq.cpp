@@ -17,10 +17,17 @@ int main(int argc, char** argv) {
     const char* image_path = argc > 1 ? argv[1] : "word.png";
 
     parseq::PARSeq model(parseq::PARSeqVariant::STANDARD);
-    parseq::PredictionResult res = model.predict(image_path);
 
+    // Predict directly from a path:
+    parseq::PredictionResult res = model.predict(image_path);
     std::cout << res.text << " (confidence " << res.sequence_confidence << ")\n";
     std::cout << res.timings.total_ms << " ms\n";
+
+    // Or load the image manually and pass it to predict:
+    Image img(image_path);
+    parseq::PredictionResult res2 = model.predict(img);
+    std::cout << res2.text << "\n";
+
     return 0;
 }
 ```
@@ -48,12 +55,42 @@ For clangd, `.clangd` points at `build/`; running the configure step once genera
 
 ## CMake integration
 
+### Prebuilt release (`find_package`)
+
+Download and extract the release archive (e.g. into `thirdparty/parseq.cpp-1.0.2-linux-x64/`), then:
+
 ```cmake
-add_subdirectory(third_party/parseq.cpp)
+find_package(parseq 1.0 REQUIRED
+    PATHS "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/parseq.cpp-1.0.2-linux-x64"
+    NO_DEFAULT_PATH
+)
+
+add_executable(app main.cpp)
 target_link_libraries(app PRIVATE parseq::parseq)
 ```
 
-The target propagates include directories and the C++20 requirement. The repository must keep its `libs/` and `data/` directories, since the build copies them into the build tree.
+Alternatively add the extracted directory to `CMAKE_PREFIX_PATH` and call `find_package(parseq 1.0 REQUIRED)`. The extracted directory must stay intact: the packaged config points at its `include/` and `lib/`, and the library finds its models in `data/` next to `lib/`.
+
+### Source via `add_subdirectory` (clone or submodule)
+
+Clone the repository into your project (or add it as a git submodule), keeping its `libs/` and `data/` directories:
+
+```
+your-project/
+  CMakeLists.txt
+  main.cpp
+  thirdparty/
+    parseq.cpp/        <- git clone or submodule
+```
+
+```cmake
+add_subdirectory(thirdparty/parseq.cpp)
+
+add_executable(app main.cpp)
+target_link_libraries(app PRIVATE parseq::parseq)
+```
+
+The subproject builds `libparseq.so` in your build tree and copies `data/` alongside it; the `parseq::parseq` target carries include directories, the C++20 requirement, and link/rpath setup.
 
 ## License
 
