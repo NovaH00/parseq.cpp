@@ -46,6 +46,11 @@ struct VariantConfig {
     int decoder_depth;
 };
 
+/**
+ * Look up the configuration for a model variant.
+ *
+ * Model path is resolved against the compile-time MODELS_DIR macro.
+ */
 constexpr VariantConfig get_variant_config(parseq::PARSeqVariant variant) {
     if (variant == parseq::PARSeqVariant::STANDARD) {
         return VariantConfig {
@@ -92,6 +97,16 @@ constexpr VariantConfig get_variant_config(parseq::PARSeqVariant variant) {
     };
 }
 
+/**
+ * Return the index of the largest value in an array.
+ *
+ * Args:
+ *   - arr (const float*): Array of at least `size` floats.
+ *   - size (int): Number of elements.
+ *
+ * Returns:
+ *   Index of the first maximum element.
+ */
 int arg_max(const float* arr, int size) {
     int best = 0;
     for (int i = 1; i < size; ++i)
@@ -99,6 +114,19 @@ int arg_max(const float* arr, int size) {
     return best;
 }
 
+/**
+ * Return the argmax token and its softmax probability.
+ *
+ * Computes the softmax only for the winning class using the max-shift trick,
+ * so no full distribution is materialized.
+ *
+ * Args:
+ *   - row (const float*): Pointer to `n` raw logits.
+ *   - n (int): Number of classes.
+ *
+ * Returns:
+ *   Pair of (argmax index, softmax probability of that index).
+ */
 std::pair<int, float> argmax_with_conf(const float* row, int n) {
     int best = 0;
     float mx = row[0];
@@ -117,6 +145,22 @@ std::pair<int, float> argmax_with_conf(const float* row, int n) {
     return {best, static_cast<float>(1.0 / sum)};
 }
 
+/**
+ * Create an ONNX Runtime tensor and copy `data` into it.
+ *
+ * Args:
+ *   - alloc (Ort::AllocatorWithDefaultOptions&): Allocator used for the
+ *     tensor's buffer.
+ *   - data (const std::vector<T>&): Element data; its size must equal the
+ *     product of `shape`.
+ *   - shape (std::vector<int64_t>): Tensor dimensions.
+ *
+ * Returns:
+ *   An Ort::Value owning the tensor.
+ *
+ * Throws:
+ *   - std::runtime_error: If `data.size()` does not match the shape product.
+ */
 template <typename T>
 Ort::Value make_tensor(
     Ort::AllocatorWithDefaultOptions& alloc,
@@ -135,6 +179,13 @@ Ort::Value make_tensor(
     return v;
 }
 
+/**
+ * RAII millisecond timer that writes its elapsed time into a double.
+ *
+ * The referenced double is written on destruction (or on an explicit stop()).
+ * Call stop() before returning from a function if the timer targets a local
+ * whose value is copied into the return value, so the write lands before the copy.
+ */
 class ScopedTimer {
 public:
     explicit ScopedTimer(double& out_ms)
@@ -155,6 +206,9 @@ private:
     std::chrono::steady_clock::time_point m_t0;
 };
 
+/**
+ * Build session options with full graph optimization and thread count.
+ */
 Ort::SessionOptions make_session_options(int intra_op_num_threads) {
     Ort::SessionOptions opts;
     opts.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);

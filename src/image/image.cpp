@@ -12,6 +12,15 @@
 
 namespace {
 
+/**
+ * Catmull-Rom (a = -0.5) cubic interpolation kernel.
+ *
+ * Args:
+ *   - d (double): Distance from the sample point, in source pixels.
+ *
+ * Returns:
+ *   Kernel weight (0 outside the 2-pixel support).
+ */
 double cubic_weight(double d) {
     d = std::abs(d);
     constexpr double a = -0.5; // Catmull-Rom
@@ -25,11 +34,28 @@ double cubic_weight(double d) {
     return 0;
 }
 
+/**
+ * Precomputed 4-tap source indices and normalized weights for one output pixel.
+ */
 struct AxisEntry {
     int idx[4];
     double w[4];
 };
 
+/**
+ * Compute the 4-tap resampling stencil for one destination coordinate.
+ *
+ * Maps destination pixel center `dst` back to source space, samples the 4
+ * nearest source pixels and normalizes their weights to sum to 1.
+ *
+ * Args:
+ *   - dst (int): Destination pixel index.
+ *   - in_size (int): Source dimension length.
+ *   - out_size (int): Destination dimension length.
+ *
+ * Returns:
+ *   Tap indices (clamped to source bounds) and normalized weights.
+ */
 AxisEntry make_axis(int dst, int in_size, int out_size) {
     double src = (dst + 0.5) * in_size / out_size - 0.5;
     int base = static_cast<int>(std::floor(src));
