@@ -72,6 +72,31 @@ struct PredictionResult {
 };
 
 /**
+ * Threading configuration for the three ONNX Runtime sessions.
+ *
+ * The encoder runs large parallel ops and benefits from a few intra-op
+ * threads; the autoregressive decoder runs many small ops, where thread
+ * spinning (ORT's default) causes contention and latency spikes across the
+ * per-token runs, so spinning defaults to off for the decoder sessions.
+ *
+ * Attributes:
+ *   - encoder_threads (int): Intra-op threads for the encoder session; 0 means
+ *     auto (min(4, hardware_concurrency)).
+ *   - decoder_threads (int): Intra-op threads for decoder_ar and decoder_refine;
+ *     0 means auto (min(8, hardware_concurrency)).
+ *   - inter_op_threads (int): Inter-op threads for all sessions.
+ *   - encoder_spinning (bool): Allow intra/inter-op thread spinning on the encoder.
+ *   - decoder_spinning (bool): Allow intra/inter-op thread spinning on the decoders.
+ */
+struct RuntimeConfig {
+    int encoder_threads = 0;
+    int decoder_threads = 0;
+    int inter_op_threads = 1;
+    bool encoder_spinning = true;
+    bool decoder_spinning = false;
+};
+
+/**
  * PARSeq scene-text recognizer running the exported ONNX graphs.
  *
  * A PARSeq instance owns the ONNX Runtime sessions and internal scratch
@@ -117,12 +142,12 @@ public:
      *
      * Args:
      *   - variant (PARSeqVariant): Model variant to load.
-     *   - intra_op_num_threads (int): Number of intra-op threads per session run.
+     *   - config (RuntimeConfig): Per-session threading configuration.
      *
      * Throws:
      *   - Ort::Exception: If the ONNX model files cannot be loaded.
      */
-    PARSeq(PARSeqVariant variant = PARSeqVariant::STANDARD, int intra_op_num_threads = 4);
+    PARSeq(PARSeqVariant variant = PARSeqVariant::STANDARD, RuntimeConfig config = {});
     ~PARSeq();
 
     // unique_ptr<Impl> => move-only, non-copyable
@@ -153,9 +178,10 @@ public:
     /**
      * Recognize text in an already-loaded image.
      *
-     * Runs preprocess, encoder, greedy autoregressive decoding, one refinement
-     * pass, then argmax decoding with EOS truncation. Each stage is timed and
-     * reported in PredictionResult::timings.
+     * Runs preprocess, encoder, greedy autoregressive decoding (stopping early
+     * as soon as [EOS] is predicted), one refinement pass, then argmax decoding
+     * with EOS truncation. Each stage is timed and reported in
+     * PredictionResult::timings.
      *
      * Args:
      *   - img (const Image&): Source image.

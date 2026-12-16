@@ -5,6 +5,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -207,12 +208,42 @@ private:
 };
 
 /**
- * Build session options with full graph optimization and thread count.
+ * Resolve an effective intra-op thread count.
+ *
+ * Args:
+ *   - requested (int): Requested thread count; <= 0 means auto.
+ *   - auto_cap (int): Upper bound used when auto-selecting.
+ *
+ * Returns:
+ *   The thread count to use: requested if positive, otherwise
+ *   min(auto_cap, std::thread::hardware_concurrency()).
  */
-Ort::SessionOptions make_session_options(int intra_op_num_threads) {
+int resolve_threads(int requested, int auto_cap) {
+    if (requested > 0) return requested;
+    const unsigned hw = std::thread::hardware_concurrency();
+    return static_cast<int>(std::max(1u, std::min(static_cast<unsigned>(auto_cap), hw)));
+}
+
+/**
+ * Build session options with graph optimization, thread counts and spinning.
+ *
+ * Args:
+ *   - intra_op_threads (int): Number of intra-op threads.
+ *   - inter_op_threads (int): Number of inter-op threads.
+ *   - allow_spinning (bool): Whether ORT worker threads may spin while idle.
+ *
+ * Returns:
+ *   Configured Ort::SessionOptions.
+ */
+Ort::SessionOptions make_session_options(int intra_op_threads,
+                                         int inter_op_threads,
+                                         bool allow_spinning) {
     Ort::SessionOptions opts;
     opts.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
-    opts.SetIntraOpNumThreads(intra_op_num_threads);
+    opts.SetIntraOpNumThreads(std::max(1, intra_op_threads));
+    opts.SetInterOpNumThreads(std::max(1, inter_op_threads));
+    opts.AddConfigEntry("session.intra_op.allow_spinning", allow_spinning ? "1" : "0");
+    opts.AddConfigEntry("session.inter_op.allow_spinning", allow_spinning ? "1" : "0");
     return opts;
 }
 
@@ -227,7 +258,8 @@ namespace parseq {
 // ============================================================================
 struct PARSeq::Impl {
     VariantConfig cfg;
-    Ort::SessionOptions opts;
+    Ort::SessionOptions encoder_opts;
+    Ort::SessionOptions decoder_opts;
     Ort::Env env{ORT_LOGGING_LEVEL_WARNING, "parseq"};
     Ort::AllocatorWithDefaultOptions alloc;
 
@@ -244,12 +276,24 @@ struct PARSeq::Impl {
     std::vector<int64_t> tgt    = std::vector<int64_t>(MAX_STEPS);
     std::vector<float>   logits = std::vector<float>(MAX_STEPS * VOCAB_SIZE);
 
-    Impl(PARSeqVariant variant, int intra_op_num_threads)
+    /**
+     * Construct the variant config, session options and ONNX sessions.
+     *
+     * Args:
+     *   - variant (PARSeqVariant): Model variant to load.
+     *   - config (RuntimeConfig): Per-session threading configuration.
+     */
+    Impl(PARSeqVariant variant, RuntimeConfig config)
         : cfg(get_variant_config(variant)),
-          opts(make_session_options(intra_op_num_threads)),
-          encoder(env, (cfg.model_path + "/encoder.onnx").c_str(), opts),
-          dec_ar (env, (cfg.model_path + "/decoder_ar.onnx").c_str(), opts),
-          dec_ref(env, (cfg.model_path + "/decoder_refine.onnx").c_str(), opts)
+          encoder_opts(make_session_options(resolve_threads(config.encoder_threads, 4),
+                                            config.inter_op_threads,
+                                            config.encoder_spinning)),
+          decoder_opts(make_session_options(resolve_threads(config.decoder_threads, 8),
+                                            config.inter_op_threads,
+                                            config.decoder_spinning)),
+          encoder(env, (cfg.model_path + "/encoder.onnx").c_str(), encoder_opts),
+          dec_ar (env, (cfg.model_path + "/decoder_ar.onnx").c_str(), decoder_opts),
+          dec_ref(env, (cfg.model_path + "/decoder_refine.onnx").c_str(), decoder_opts)
     {}
 };
 
@@ -257,8 +301,8 @@ struct PARSeq::Impl {
 // ============================================================================
 // PARSeq special members
 // ============================================================================
-PARSeq::PARSeq(PARSeqVariant variant, int intra_op_num_threads)
-    : m_impl(std::make_unique<Impl>(variant, intra_op_num_threads)) {}
+PARSeq::PARSeq(PARSeqVariant variant, RuntimeConfig config)
+    : m_impl(std::make_unique<Impl>(variant, config)) {}
 
 PARSeq::~PARSeq() = default;
 PARSeq::PARSeq(PARSeq&&) noexcept = default;
@@ -362,7 +406,11 @@ PredictionResult PARSeq::predict(const Image& img) {
     Ort::Value dec_inputs[2];
     dec_inputs[1] = std::move(memory);
 
-    // --- stage 3: autoregressive greedy decoding, MAX_STEPS steps ---
+    // --- stage 3: autoregressive greedy decoding, up to MAX_STEPS steps ---
+    // Position i predicts tgt[i + 1]. Stop as soon as [EOS] is predicted:
+    // the decoder is causal, so later steps cannot change any earlier token and
+    // the result is truncated at [EOS] anyway.
+    int64_t last_ar_row = 0;  // last row whose argmax is a valid next-token prediction
     {
         ScopedTimer t(result.timings.decode_ar_ms);
 
@@ -375,21 +423,26 @@ PredictionResult PARSeq::predict(const Image& img) {
                                      im.dec_out, 1);
             const float* p = out[0].GetTensorData<float>();  // [1, 26, 95]
             std::copy(p, p + MAX_STEPS * VOCAB_SIZE, im.logits.begin());
+            last_ar_row = i;
             if (i + 1 < MAX_STEPS) {
-                im.tgt[i + 1] = arg_max(p + i * VOCAB_SIZE, VOCAB_SIZE);
                 // position i predicts tgt[i+1]
+                const int id = arg_max(p + i * VOCAB_SIZE, VOCAB_SIZE);
+                im.tgt[i + 1] = id;
+                if (id == EOS_ID) break;  // end of sequence reached
             }
         }
     }
 
     // --- stage 4: one refinement pass (refine_iters=1 for pretrained PARSeq) ---
-    // Reuse im.tgt: the AR input is no longer needed.
+    // Reuse im.tgt: the AR input is no longer needed. Rebuild the refinement
+    // input from the AR logits; positions after an early [EOS] remain PAD.
     {
         ScopedTimer t(result.timings.refine_ms);
 
         std::fill(im.tgt.begin(), im.tgt.end(), PAD_ID);
         im.tgt[0] = BOS_ID;
-        for (int64_t i = 0; i + 1 < MAX_STEPS; ++i) {
+        const int64_t last_row = std::min<int64_t>(last_ar_row, MAX_STEPS - 2);
+        for (int64_t i = 0; i <= last_row; ++i) {
             im.tgt[i + 1] = arg_max(im.logits.data() + i * VOCAB_SIZE,
                                     VOCAB_SIZE);
         }

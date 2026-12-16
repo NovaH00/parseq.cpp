@@ -111,7 +111,7 @@ All public types live in `namespace parseq`:
 
 - `enum class PARSeqVariant { STANDARD, TINY, PATCH16_224 }`
 - `class PARSeq`
-  - `PARSeq(PARSeqVariant variant = STANDARD, int intra_op_num_threads = 4)`
+  - `PARSeq(PARSeqVariant variant = STANDARD, RuntimeConfig config = {})`
   - move-only (non-copyable), holds all runtime state behind a pimpl
   - `std::vector<float> preprocess(const Image&)` — resize to the variant input size, HWC→CHW, normalize to `[-1, 1]`
   - `PredictionResult predict(const Image&)`
@@ -126,6 +126,11 @@ All public types live in `namespace parseq`:
   - `TimingBreakdown timings`
 - `struct TimingBreakdown` — milliseconds (`double`) per stage:
   `preprocess_ms`, `encoder_ms`, `decode_ar_ms`, `refine_ms`, `postprocess_ms`, `total_ms`
+- `struct RuntimeConfig` — per-session ONNX Runtime threading:
+  - `int encoder_threads = 0` — intra-op threads for the encoder; `0` means auto (`min(4, hardware_concurrency)`)
+  - `int decoder_threads = 0` — intra-op threads for `decoder_ar` and `decoder_refine`; `0` means auto (`min(8, hardware_concurrency)`)
+  - `int inter_op_threads = 1`
+  - `bool encoder_spinning = true`, `bool decoder_spinning = false` — allow worker-thread spinning (disabled for the tiny decoder ops)
 
 `Image` is from the separate `image` library and remains in the global namespace.
 
@@ -141,7 +146,7 @@ Models are resolved through the `MODELS_DIR` compile definition, currently pinne
 
 1. Resize/normalize the input to the variant's `encoder_width x encoder_height`.
 2. Run the encoder once.
-3. Greedy autoregressive decoding for `MAX_STEPS = 26` positions (`PAD`-filled `tgt`, `[BOS]` at index 0).
+3. Greedy autoregressive decoding for up to `MAX_STEPS = 26` positions (`PAD`-filled `tgt`, `[BOS]` at index 0), stopping as soon as `[EOS]` is predicted.
 4. One refinement pass over the AR result (`refine_iters = 1`).
 5. Argmax per position, truncate at `[EOS]`, compute per-character confidences.
 
