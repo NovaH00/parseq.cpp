@@ -11,8 +11,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # ARTIFACT LAYOUT ====================
-# Static libraries go to <build>/libs
-set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/libs")
+# Libraries go to <build>/lib
+set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/lib")
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/lib")
 
 # Public headers are staged to <build>/include, mirroring src/ layout
 file(GLOB_RECURSE PUBLIC_HEADERS CONFIGURE_DEPENDS
@@ -28,7 +29,10 @@ foreach(header IN LISTS PUBLIC_HEADERS)
     )
 endforeach()
 
-if(CMAKE_EXPORT_COMPILE_COMMANDS AND CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+if(
+    CMAKE_EXPORT_COMPILE_COMMANDS
+    AND CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR
+)
     file(RELATIVE_PATH COMPILE_COMMANDS_REL
         "${CMAKE_SOURCE_DIR}"
         "${CMAKE_BINARY_DIR}/compile_commands.json"
@@ -58,29 +62,40 @@ set_target_properties(onnxruntime PROPERTIES
     INTERFACE_INCLUDE_DIRECTORIES "${ONNXRUNTIME_DIR}/include"
 )
 
-# LOCAL: image
-add_library(image
+# Stage the ONNX Runtime shared libraries next to libparseq.so, preserving
+# symlinks and SONAME chain (libonnxruntime.so -> .so.1 -> .so.1.32.0).
+file(GLOB ONNXRUNTIME_STAGE_ENTRIES LIST_DIRECTORIES false
+    "${ONNXRUNTIME_DIR}/lib/libonnxruntime*.so*"
+)
+file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/lib")
+foreach(entry IN LISTS ONNXRUNTIME_STAGE_ENTRIES)
+    get_filename_component(name "${entry}" NAME)
+    set(dest "${CMAKE_CURRENT_BINARY_DIR}/lib/${name}")
+    if(IS_SYMLINK "${entry}")
+        file(READ_SYMLINK "${entry}" link_target)
+        file(REMOVE "${dest}")
+        file(CREATE_LINK "${link_target}" "${dest}" SYMBOLIC)
+    else()
+        configure_file("${entry}" "${dest}" COPYONLY)
+    endif()
+endforeach()
+
+# LOCAL: parseq (includes the image sources; links stb_image)
+add_library(parseq SHARED
+    src/parseq.cpp
     src/image/image.cpp
 )
 
-target_link_libraries(image
-    PRIVATE
-        stb_image
-)
-
-target_include_directories(image
-    PUBLIC
-        ${CMAKE_CURRENT_SOURCE_DIR}/src
-)
-
-# LOCAL: parseq
-add_library(parseq
-    src/parseq.cpp
+set_target_properties(parseq PROPERTIES
+    VERSION ${PROJECT_VERSION}
+    SOVERSION ${PROJECT_VERSION_MAJOR}
+    BUILD_RPATH "$ORIGIN"
+    INSTALL_RPATH "$ORIGIN"
 )
 
 target_link_libraries(parseq
     PRIVATE
-        image
+        stb_image
         onnxruntime
 )
 
@@ -101,4 +116,3 @@ target_compile_features(parseq
 
 # ALIASES (for consumers using add_subdirectory / FetchContent)
 add_library(parseq::parseq ALIAS parseq)
-add_library(image::image ALIAS image)

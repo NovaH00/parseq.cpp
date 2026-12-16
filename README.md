@@ -21,12 +21,16 @@ build/
   include/
     parseq.hpp
     image/image.hpp
-  libs/
-    libparseq.a
-    libimage.a
+  lib/
+    libparseq.so -> libparseq.so.0 -> libparseq.so.0.0.1
+    libonnxruntime.so -> libonnxruntime.so.1 -> libonnxruntime.so.1.32.0
+    libonnxruntime.so.1.32.0
+    libonnxruntime_providers_shared.so
 ```
 
 Public headers are staged automatically and re-synced whenever a header in `src/` changes. `compile_commands.json` is symlinked into the repository root.
+
+`libparseq.so` is built with `$ORIGIN` in its runpath and `DT_NEEDED: libonnxruntime.so.1`, so ONNX Runtime is found next to `libparseq.so` at runtime. The ONNX Runtime shared libraries (and their symlink chain) are staged into `build/lib` alongside it.
 
 ## Linking into your program
 
@@ -34,12 +38,11 @@ Public headers are staged automatically and re-synced whenever a header in `src/
 g++-14 -std=c++20 -Wall -Wextra -Wpedantic \
   -I build/include \
   main.cpp -o main \
-  -L build/libs -lparseq -limage \
-  -L libs/onnxruntime-linux-x64-1.32.0/lib -lonnxruntime \
-  -Wl,-rpath,"$PWD/libs/onnxruntime-linux-x64-1.32.0/lib"
+  -L build/lib -lparseq \
+  -Wl,-rpath,"$PWD/build/lib"
 ```
 
-Link order matters: `-lparseq` before `-limage`, and `-lonnxruntime` because `libparseq.a` links it privately but statically.
+Only `-lparseq` is needed: `libparseq.so` declares `libonnxruntime.so.1` as a dependency and resolves it from its own directory via `$ORIGIN`. At runtime the executable needs to find `libparseq.so` (hence the `-Wl,-rpath,"$PWD/build/lib"`), and that loads `libonnxruntime.so` from the same directory. To ship the binary, copy `build/lib/libparseq.so*` and `build/lib/libonnxruntime.so*` (`libonnxruntime.so.1.32.0` + symlinks + `libonnxruntime_providers_shared.so`) together.
 
 ## Using from another CMake project
 
@@ -84,7 +87,7 @@ int main() {
 ### Notes for both approaches
 
 - `MODELS_DIR` resolves relative to the parseq.cpp source directory at build time, so the models must exist at `<parseq.cpp>/data/parseq_onnx/<variant>/` before running.
-- The ONNX Runtime shared library is linked by absolute path from `<parseq.cpp>/libs/onnxruntime-linux-x64-1.32.0/lib`; CMake adds the build-tree rpath automatically, but if you copy the final executable elsewhere you must install or copy `libonnxruntime.so` and point `LD_LIBRARY_PATH` / `-Wl,-rpath` at it yourself.
+- `libparseq.so` has `$ORIGIN` in its runpath and links `libonnxruntime.so.1` from the staged `<build>/lib`; if you copy the final executable or `libparseq.so` elsewhere, ship `libonnxruntime.so.1.32.0`, the symlinks, and `libonnxruntime_providers_shared.so` in the same directory (or point `LD_LIBRARY_PATH` at them).
 
 ## Usage
 
@@ -132,7 +135,7 @@ All public types live in `namespace parseq`:
   - `int inter_op_threads = 1`
   - `bool encoder_spinning = true`, `bool decoder_spinning = false` — allow worker-thread spinning (disabled for the tiny decoder ops)
 
-`Image` is from the separate `image` library and remains in the global namespace.
+`Image` is compiled into `libparseq.so` and remains in the global namespace.
 
 ## Models
 
