@@ -18,35 +18,41 @@ Build artifacts are laid out as:
 
 ```
 build/
-  include/
-    parseq.hpp
-    image/image.hpp
-  lib/
-    libparseq.so -> libparseq.so.0 -> libparseq.so.0.0.1
-    libonnxruntime.so -> libonnxruntime.so.1 -> libonnxruntime.so.1.32.0
-    libonnxruntime.so.1.32.0
-    libonnxruntime_providers_shared.so
+  dist/                      <- everything you need to consume the library
+    LICENSE
+    THIRD_PARTY_NOTICES.md
+    README.md
+    include/
+      parseq.hpp
+      image/image.hpp
+    lib/
+      libparseq.so -> libparseq.so.0 -> libparseq.so.0.0.1
+      libonnxruntime.so -> libonnxruntime.so.1 -> libonnxruntime.so.1.32.0
+      libonnxruntime.so.1.32.0
+      libonnxruntime_providers_shared.so
+    data/
+      parseq_onnx/           <- copied from <repo>/data at configure time
 ```
 
 Public headers are staged automatically and re-synced whenever a header in `src/` changes. `compile_commands.json` is symlinked into the repository root.
 
-`libparseq.so` is built with `$ORIGIN` in its runpath and `DT_NEEDED: libonnxruntime.so.1`, so ONNX Runtime is found next to `libparseq.so` at runtime. The ONNX Runtime shared libraries (and their symlink chain) are staged into `build/lib` alongside it.
+`libparseq.so` is built with `$ORIGIN` in its runpath and `DT_NEEDED: libonnxruntime.so.1`, so ONNX Runtime is found next to `libparseq.so` at runtime. The ONNX Runtime shared libraries (and their symlink chain) are staged into `build/dist/lib` alongside it.
 
 ## Linking into your program
 
 ```bash
 g++-14 -std=c++20 -Wall -Wextra -Wpedantic \
-  -I build/include \
+  -I build/dist/include \
   main.cpp -o main \
-  -L build/lib -lparseq \
-  -Wl,-rpath,"$PWD/build/lib"
+  -L build/dist/lib -lparseq \
+  -Wl,-rpath,"$PWD/build/dist/lib"
 ```
 
-Only `-lparseq` is needed: `libparseq.so` declares `libonnxruntime.so.1` as a dependency and resolves it from its own directory via `$ORIGIN`. At runtime the executable needs to find `libparseq.so` (hence the `-Wl,-rpath,"$PWD/build/lib"`), and that loads `libonnxruntime.so` from the same directory. To ship the binary, copy `build/lib/libparseq.so*` and `build/lib/libonnxruntime.so*` (`libonnxruntime.so.1.32.0` + symlinks + `libonnxruntime_providers_shared.so`) together.
+Only `-lparseq` is needed: `libparseq.so` declares `libonnxruntime.so.1` as a dependency and resolves it from its own directory via `$ORIGIN`. At runtime the executable needs to find `libparseq.so` (hence the `-Wl,-rpath,"$PWD/build/dist/lib"`), and that loads `libonnxruntime.so` from the same directory. To ship the binary, copy `build/dist/lib/libparseq.so*` and `build/dist/lib/libonnxruntime.so*` (`libonnxruntime.so.1.32.0` + symlinks + `libonnxruntime_providers_shared.so`) together.
 
 ## Using from another CMake project
 
-If you want to clone this repository instead of consuming prebuilt `libs/` + `include/`, use it as a CMake subproject. The clone must keep `libs/` (ONNX Runtime + stb_image) and `data/parseq_onnx/` alongside the sources, because both paths are baked into the build (the model path via the `MODELS_DIR` compile definition, the dependencies via local targets).
+If you want to clone this repository instead of consuming prebuilt `libs/` + `include/`, use it as a CMake subproject. The clone must keep `libs/` (ONNX Runtime + stb_image) and `data/parseq_onnx/` alongside the sources, because the build copies both into your build tree.
 
 ### `add_subdirectory`
 
@@ -86,8 +92,8 @@ int main() {
 
 ### Notes for both approaches
 
-- `MODELS_DIR` resolves relative to the parseq.cpp source directory at build time, so the models must exist at `<parseq.cpp>/data/parseq_onnx/<variant>/` before running.
-- `libparseq.so` has `$ORIGIN` in its runpath and links `libonnxruntime.so.1` from the staged `<build>/lib`; if you copy the final executable or `libparseq.so` elsewhere, ship `libonnxruntime.so.1.32.0`, the symlinks, and `libonnxruntime_providers_shared.so` in the same directory (or point `LD_LIBRARY_PATH` at them).
+- `data/` from the source tree is copied to `<build>/dist/data` at configure time. `libparseq.so` locates models relative to itself (`<libdir>/../data/parseq_onnx`), so `build/dist/` is relocatable — you can copy or move it anywhere.
+- `libparseq.so` has `$ORIGIN` in its runpath and links `libonnxruntime.so.1` from the staged `<build>/dist/lib`; if you copy the final executable or `libparseq.so` elsewhere, ship `libonnxruntime.so.1.32.0`, the symlinks, and `libonnxruntime_providers_shared.so` in the same directory (or point `LD_LIBRARY_PATH` at them).
 
 ## Usage
 
@@ -139,7 +145,7 @@ All public types live in `namespace parseq`:
 
 ## Models
 
-Models are resolved through the `MODELS_DIR` compile definition, currently pinned to `<repo>/data/parseq_onnx` in `CMakeLists.txt`. Each variant appends its own subdirectory (`parseq`, `parseq-tiny`, `parseq-patch16-224`), and each must contain:
+Models are resolved at runtime relative to the loaded `libparseq.so`: first `<libdir>/../data/parseq_onnx`, then `data/parseq_onnx` relative to the current working directory. The source-tree `data/` directory is copied into `<build>/dist/data` at configure time (models are loaded from the dist copy, not from `data/`), so to change models update `data/` and re-run the configure step. No absolute path is compiled into the library, so the build directory can be copied or moved freely. Each variant appends its own subdirectory (`parseq`, `parseq-tiny`, `parseq-patch16-224`), and each must contain:
 
 - `encoder.onnx` — input `image` `[N,3,H,W]`, output `memory`
 - `decoder_ar.onnx` — inputs `tgt`, `memory`; output `logits` `[N,26,95]`
@@ -158,3 +164,8 @@ Models are resolved through the `MODELS_DIR` compile definition, currently pinne
 - `predict` reuses internal scratch buffers, so a single `PARSeq` instance is **not** thread-safe. Create one instance per thread, or serialize calls.
 - The standard and tiny variants use a 32x128 input; `PATCH16_224` uses 224x224 with 16x16 patches. The input tensor shape is taken from the variant config at runtime.
 - Refer to this [fork](https://github.com/NovaH00/parseq) to produce the optimized ONNX models.
+
+## License
+
+Apache License 2.0 — see `LICENSE`. Third-party components (PARSeq model files,
+ONNX Runtime, stb_image) are listed in `THIRD_PARTY_NOTICES.md`.

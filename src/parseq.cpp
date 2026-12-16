@@ -2,6 +2,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <dlfcn.h>
+#include <filesystem>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -48,14 +50,74 @@ struct VariantConfig {
 };
 
 /**
+ * Return the directory containing the loaded libparseq shared library.
+ *
+ * Uses dladdr() on a function in this library; the returned path is
+ * canonicalized so it is independent of the process working directory.
+ *
+ * Returns:
+ *   Path to the library's directory, or an empty path if it cannot be
+ *   determined (for example when the code is not in a shared library).
+ */
+std::filesystem::path library_dir() {
+    Dl_info info{};
+    if (dladdr(reinterpret_cast<void*>(&library_dir), &info) == 0 || !info.dli_fname)
+        return {};
+
+    std::error_code ec;
+    std::filesystem::path path = std::filesystem::weakly_canonical(info.dli_fname, ec);
+    if (ec)
+        path = info.dli_fname;
+    return path.parent_path();
+}
+
+/**
+ * Locate the models directory relative to the library.
+ *
+ * Search order:
+ *   1. <libdir>/../data/parseq_onnx (the staged layout next to libparseq.so)
+ *   2. data/parseq_onnx relative to the current working directory
+ *
+ * Returns:
+ *   Canonical path to the directory containing the per-variant model folders.
+ *
+ * Throws:
+ *   - std::runtime_error: If no models directory is found.
+ */
+std::string resolve_models_dir() {
+    std::error_code ec;
+
+    const std::filesystem::path lib_dir = library_dir();
+    if (!lib_dir.empty()) {
+        const auto candidate = std::filesystem::weakly_canonical(
+            lib_dir / ".." / "data" / "parseq_onnx", ec);
+        if (!ec && std::filesystem::exists(candidate, ec))
+            return candidate.string();
+        ec.clear();
+    }
+
+    const auto cwd_candidate = std::filesystem::weakly_canonical("data/parseq_onnx", ec);
+    if (!ec && std::filesystem::exists(cwd_candidate, ec))
+        return cwd_candidate.string();
+
+    throw std::runtime_error(
+        "PARSeq: could not find models directory; expected <libdir>/../data/parseq_onnx");
+}
+
+/**
  * Look up the configuration for a model variant.
  *
- * Model path is resolved against the compile-time MODELS_DIR macro.
+ * Args:
+ *   - variant (parseq::PARSeqVariant): Model variant to configure.
+ *   - models_dir (const std::string&): Directory holding the variant folders.
+ *
+ * Returns:
+ *   VariantConfig with the model path resolved under models_dir.
  */
-constexpr VariantConfig get_variant_config(parseq::PARSeqVariant variant) {
+VariantConfig get_variant_config(parseq::PARSeqVariant variant, const std::string& models_dir) {
     if (variant == parseq::PARSeqVariant::STANDARD) {
         return VariantConfig {
-            .model_path = std::string(MODELS_DIR) + "/parseq",
+            .model_path = models_dir + "/parseq",
             .encoder_width  = 128,
             .encoder_height = 32,
             .patch_width    = 8,
@@ -70,7 +132,7 @@ constexpr VariantConfig get_variant_config(parseq::PARSeqVariant variant) {
 
     if (variant == parseq::PARSeqVariant::TINY) {
         return VariantConfig {
-            .model_path = std::string(MODELS_DIR) + "/parseq-tiny",
+            .model_path = models_dir + "/parseq-tiny",
             .encoder_width  = 128,
             .encoder_height = 32,
             .patch_width    = 8,
@@ -85,7 +147,7 @@ constexpr VariantConfig get_variant_config(parseq::PARSeqVariant variant) {
 
     // PARSeqVariant::PATCH16_224
     return VariantConfig {
-        .model_path = std::string(MODELS_DIR) + "/parseq-patch16-224",
+        .model_path = models_dir + "/parseq-patch16-224",
         .encoder_width  = 224,
         .encoder_height = 224,
         .patch_width    = 16,
@@ -284,7 +346,7 @@ struct PARSeq::Impl {
      *   - config (RuntimeConfig): Per-session threading configuration.
      */
     Impl(PARSeqVariant variant, RuntimeConfig config)
-        : cfg(get_variant_config(variant)),
+        : cfg(get_variant_config(variant, resolve_models_dir())),
           encoder_opts(make_session_options(resolve_threads(config.encoder_threads, 4),
                                             config.inter_op_threads,
                                             config.encoder_spinning)),

@@ -11,11 +11,15 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # ARTIFACT LAYOUT ====================
-# Libraries go to <build>/lib
-set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/lib")
-set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/lib")
+# Everything distributable goes to <build>/dist:
+#   dist/include/  public headers
+#   dist/lib/      libparseq.so* and libonnxruntime*.so*
+#   dist/data/     models
+set(PARSEQ_DIST_DIR "${CMAKE_CURRENT_BINARY_DIR}/dist")
+set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${PARSEQ_DIST_DIR}/lib")
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${PARSEQ_DIST_DIR}/lib")
 
-# Public headers are staged to <build>/include, mirroring src/ layout
+# Public headers are staged to <build>/dist/include, mirroring src/ layout
 file(GLOB_RECURSE PUBLIC_HEADERS CONFIGURE_DEPENDS
     RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/src"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.hpp"
@@ -24,7 +28,22 @@ file(GLOB_RECURSE PUBLIC_HEADERS CONFIGURE_DEPENDS
 foreach(header IN LISTS PUBLIC_HEADERS)
     configure_file(
         "${CMAKE_CURRENT_SOURCE_DIR}/src/${header}"
-        "${CMAKE_CURRENT_BINARY_DIR}/include/${header}"
+        "${PARSEQ_DIST_DIR}/include/${header}"
+        COPYONLY
+    )
+endforeach()
+
+# Models live in data/ in the source tree and are copied to <build>/dist/data;
+# libparseq.so locates them relative to itself (<libdir>/../data/parseq_onnx).
+file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/data"
+    DESTINATION "${PARSEQ_DIST_DIR}"
+)
+
+# License, third-party notices and README are shipped in <build>/dist
+foreach(doc LICENSE THIRD_PARTY_NOTICES.md README.md)
+    configure_file(
+        "${CMAKE_CURRENT_SOURCE_DIR}/${doc}"
+        "${PARSEQ_DIST_DIR}/${doc}"
         COPYONLY
     )
 endforeach()
@@ -67,10 +86,10 @@ set_target_properties(onnxruntime PROPERTIES
 file(GLOB ONNXRUNTIME_STAGE_ENTRIES LIST_DIRECTORIES false
     "${ONNXRUNTIME_DIR}/lib/libonnxruntime*.so*"
 )
-file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/lib")
+file(MAKE_DIRECTORY "${PARSEQ_DIST_DIR}/lib")
 foreach(entry IN LISTS ONNXRUNTIME_STAGE_ENTRIES)
     get_filename_component(name "${entry}" NAME)
-    set(dest "${CMAKE_CURRENT_BINARY_DIR}/lib/${name}")
+    set(dest "${PARSEQ_DIST_DIR}/lib/${name}")
     if(IS_SYMLINK "${entry}")
         file(READ_SYMLINK "${entry}" link_target)
         file(REMOVE "${dest}")
@@ -89,7 +108,9 @@ add_library(parseq SHARED
 set_target_properties(parseq PROPERTIES
     VERSION ${PROJECT_VERSION}
     SOVERSION ${PROJECT_VERSION_MAJOR}
-    BUILD_RPATH "$ORIGIN"
+    # $ORIGIN only: libonnxruntime.so is staged next to libparseq.so in dist/lib,
+    # so no absolute build-tree rpath is needed and the library stays relocatable.
+    BUILD_WITH_INSTALL_RPATH TRUE
     INSTALL_RPATH "$ORIGIN"
 )
 
@@ -97,16 +118,12 @@ target_link_libraries(parseq
     PRIVATE
         stb_image
         onnxruntime
+        ${CMAKE_DL_LIBS}
 )
 
 target_include_directories(parseq
     PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/src
-)
-
-target_compile_definitions(parseq
-    PRIVATE
-        MODELS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/parseq_onnx"
 )
 
 target_compile_features(parseq
