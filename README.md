@@ -14,6 +14,8 @@ cmake -S . -B build
 cmake --build build
 ```
 
+For clangd: the repository's `.clangd` points at `build/`, so configuring once (`cmake -S . -B build`, no build needed) is enough to generate `build/compile_commands.json` for editor tooling.
+
 Build artifacts are laid out as:
 
 ```
