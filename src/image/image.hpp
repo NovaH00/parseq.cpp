@@ -3,6 +3,8 @@
 #include <string>
 #include <vector>
 
+namespace parseq {
+
 /**
  * In-memory 8-bit image in interleaved HWC layout.
  *
@@ -114,3 +116,5 @@ public:
      */
     Image resized(int target_width, int target_height) const;
 };
+
+} // namespace parseq

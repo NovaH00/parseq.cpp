@@ -24,7 +24,7 @@ int main(int argc, char** argv) {
     std::cout << res.timings.total_ms << " ms\n";
 
     // Or load the image manually and pass it to predict:
-    Image img(image_path);
+    parseq::Image img(image_path);
     parseq::PredictionResult res2 = model.predict(img);
     std::cout << res2.text << "\n";
 
@@ -57,11 +57,11 @@ For clangd, `.clangd` points at `build/`; running the configure step once genera
 
 ### Prebuilt release (`find_package`)
 
-Download and extract the release archive (e.g. into `thirdparty/parseq.cpp-1.0.2-linux-x64/`), then:
+Download and extract the release archive (e.g. into `thirdparty/parseq.cpp-2.0.0-linux-x64/`), then:
 
 ```cmake
-find_package(parseq 1.0 REQUIRED
-    PATHS "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/parseq.cpp-1.0.2-linux-x64"
+find_package(parseq 2.0 REQUIRED
+    PATHS "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/parseq.cpp-2.0.0-linux-x64"
     NO_DEFAULT_PATH
 )
 
@@ -69,7 +69,7 @@ add_executable(app main.cpp)
 target_link_libraries(app PRIVATE parseq::parseq)
 ```
 
-Alternatively add the extracted directory to `CMAKE_PREFIX_PATH` and call `find_package(parseq 1.0 REQUIRED)`. The extracted directory must stay intact: the packaged config points at its `include/` and `lib/`, and the library finds its models in `data/` next to `lib/`.
+Alternatively add the extracted directory to `CMAKE_PREFIX_PATH` and call `find_package(parseq 2.0 REQUIRED)`. The extracted directory must stay intact: the packaged config points at its `include/` and `lib/`, and the library finds its models in `data/` next to `lib/`.
 
 ### Source via `add_subdirectory` (clone or submodule)
 

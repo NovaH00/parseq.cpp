@@ -10,6 +10,8 @@
 #include <stdexcept>
 #include <utility>
 
+namespace parseq {
+
 namespace {
 
 /**
@@ -204,3 +206,5 @@ Image Image::resized(int target_width, int target_height) const {
         std::move(out)
     );
 }
+
+} // namespace parseq
